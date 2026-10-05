@@ -1,19 +1,18 @@
 /**
- * Represents a bill or loan payment tracked within a specific planner month, optionally linked to a
- * transaction. Exactly one of billId/loanAccountId is set, identifying which source this tracks.
+ * Represents one month's occurrence of a bill or loan payment, keyed by the month the payment is due
+ * and optionally linked to the transaction that paid it. Exactly one of billId/loanAccountId is set.
  */
 export interface PlannedPaymentAssignment {
   id: string
   plannerMonth: string
   billId?: string
   loanAccountId?: string
-  paycheckDate?: string
-  overrideAmount?: number
   transactionId?: string
   manuallyPaid?: boolean
 }
 
-export interface PlannerSettings {
-  startDayOfMonth: number
-  defaultView: "byPaycheck" | "byDate"
+/** Identifies which source (a Bill or a LoanAccount) an assignment tracks. */
+export interface PaymentSourceRef {
+  billId?: string
+  loanAccountId?: string
 }

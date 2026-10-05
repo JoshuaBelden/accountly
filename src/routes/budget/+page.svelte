@@ -46,7 +46,7 @@
     month = addMonths(month, 1)
   }
 
-  $: monthTransactions = $transactionsStore.filter(t => t.plannerMonth === month || t.date.startsWith(month))
+  $: monthTransactions = $transactionsStore.filter(t => t.date.startsWith(month))
 
   // Total across every category/subcategory, with month overrides applied.
   $: totalBudget = computeBudgetTotal(categories, overrides, month)

@@ -20,9 +20,9 @@
   import { paychecksStore } from "$lib/stores/paychecks.store"
   import { plannerStore } from "$lib/stores/planner.store"
   import { transactionsStore } from "$lib/stores/transactions.store"
-  import type { Account, AssetAccount, InvestmentAccount, LoanAccount, Paycheck, PlannedPaymentAssignment } from "$lib/types"
+  import type { Account, AssetAccount, InvestmentAccount, LoanAccount, Paycheck } from "$lib/types"
   import { formatCurrency } from "$lib/utils/currency"
-  import { findMatchingPayDate } from "$lib/utils/date"
+  import { findMatchingDueMonth, findMatchingPayDate } from "$lib/utils/date"
   import { applyBillLink, applyLoanLink, matchBillByHints, matchLoanByHints, matchPaycheckByHints } from "$lib/utils/hintMatching"
   import { onMount } from "svelte"
   import { get } from "svelte/store"
@@ -117,24 +117,17 @@
       const bill = matchBillByHints(transaction.description, bills)
       const loan = !bill ? matchLoanByHints(transaction.description, loans) : undefined
 
-      if (bill || loan) {
-        const month = transaction.date.substring(0, 7)
-        plannerStore.clearTransactionLink(transaction.id)
-        const assignments = plannerStore.getForMonth(month)
-        const assignment = assignments.find(a => (bill ? a.billId === bill.id : a.loanAccountId === loan!.id))
-        if (assignment) {
-          plannerStore.linkTransaction(assignment.id, transaction.id)
-        } else {
-          const newAssignment: PlannedPaymentAssignment = bill
-            ? { id: crypto.randomUUID(), plannerMonth: month, billId: bill.id, transactionId: transaction.id }
-            : { id: crypto.randomUUID(), plannerMonth: month, loanAccountId: loan!.id, transactionId: transaction.id }
-          plannerStore.assign(newAssignment)
-        }
-        transactionsStore.update(transaction.id, {
-          ...(bill ? applyBillLink(bill) : applyLoanLink(loan!)),
-          paycheckId: undefined,
-          plannerMonth: month,
-        })
+      if (bill) {
+        const dueMonth = findMatchingDueMonth(bill.dueDayOfMonth, transaction.date)
+        plannerStore.linkPayment({ billId: bill.id }, dueMonth, transaction.id)
+        transactionsStore.update(transaction.id, { ...applyBillLink(bill), paycheckId: undefined })
+        matchCount++
+        continue
+      }
+      if (loan) {
+        const dueMonth = findMatchingDueMonth(loan.paymentDueDay, transaction.date)
+        plannerStore.linkPayment({ loanAccountId: loan.id }, dueMonth, transaction.id)
+        transactionsStore.update(transaction.id, { ...applyLoanLink(loan), paycheckId: undefined })
         matchCount++
         continue
       }
@@ -149,7 +142,6 @@
           type: "income",
           clearedStatus: "cleared",
           plannedPaycheckDate: payDate,
-          plannerMonth: payDate ? payDate.substring(0, 7) : transaction.date.substring(0, 7),
         })
         matchCount++
       }

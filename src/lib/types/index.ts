@@ -7,10 +7,7 @@ export * from "./paycheck"
 export * from "./planner"
 export * from "./transaction"
 
-import type { PlannerSettings } from "./planner"
-
 export interface AppSettings {
-  planner: PlannerSettings
   currency: string
   locale: string
   lastExported?: string

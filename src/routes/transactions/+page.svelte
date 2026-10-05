@@ -13,9 +13,9 @@
   import { paychecksStore } from "$lib/stores/paychecks.store"
   import { plannerStore } from "$lib/stores/planner.store"
   import { transactionsStore } from "$lib/stores/transactions.store"
-  import type { BudgetCategory, PlannedPaymentAssignment, Transaction } from "$lib/types"
+  import type { BudgetCategory, Transaction } from "$lib/types"
   import { formatCurrency } from "$lib/utils/currency"
-  import { formatDateShort } from "$lib/utils/date"
+  import { findMatchingDueMonth, formatDateShort } from "$lib/utils/date"
   import { applyBillLink, applyLoanLink } from "$lib/utils/hintMatching"
   import { onMount } from "svelte"
 
@@ -53,7 +53,7 @@
   $: filteredTransactions = (() => {
     let txs = $transactionsStore.filter(t => t.clearedStatus === "cleared")
     if (filterMonth) {
-      txs = txs.filter(t => t.plannerMonth === filterMonth || t.date.startsWith(filterMonth))
+      txs = txs.filter(t => t.date.startsWith(filterMonth))
     }
     if (filterUncategorized) {
       txs = txs.filter(
@@ -185,45 +185,23 @@
   }
 
   function linkBill(txId: string, txDate: string, billId: string | undefined) {
-    // Remove any existing planner link for this transaction
-    plannerStore.clearTransactionLink(txId)
-
-    if (billId) {
-      const bill = $billsStore.find(b => b.id === billId)
-      if (!bill) return
-      const month = txDate.substring(0, 7)
-      const assignments = plannerStore.getForMonth(month)
-      const assignment = assignments.find(a => a.billId === billId)
-      if (assignment) {
-        plannerStore.linkTransaction(assignment.id, txId)
-      } else {
-        const newAssignment: PlannedPaymentAssignment = { id: crypto.randomUUID(), plannerMonth: month, billId, transactionId: txId }
-        plannerStore.assign(newAssignment)
-      }
-      transactionsStore.update(txId, { ...applyBillLink(bill), paycheckId: undefined, plannerMonth: month })
+    const bill = billId ? $billsStore.find(b => b.id === billId) : undefined
+    if (bill) {
+      plannerStore.linkPayment({ billId: bill.id }, findMatchingDueMonth(bill.dueDayOfMonth, txDate), txId)
+      transactionsStore.update(txId, { ...applyBillLink(bill), paycheckId: undefined })
     } else {
+      plannerStore.clearTransactionLink(txId)
       transactionsStore.update(txId, { billId: undefined, type: "expense" })
     }
   }
 
   function linkLoan(txId: string, txDate: string, loanAccountId: string | undefined) {
-    // Remove any existing planner link for this transaction
-    plannerStore.clearTransactionLink(txId)
-
-    if (loanAccountId) {
-      const loan = $loanAccounts.find(l => l.id === loanAccountId)
-      if (!loan) return
-      const month = txDate.substring(0, 7)
-      const assignments = plannerStore.getForMonth(month)
-      const assignment = assignments.find(a => a.loanAccountId === loanAccountId)
-      if (assignment) {
-        plannerStore.linkTransaction(assignment.id, txId)
-      } else {
-        const newAssignment: PlannedPaymentAssignment = { id: crypto.randomUUID(), plannerMonth: month, loanAccountId, transactionId: txId }
-        plannerStore.assign(newAssignment)
-      }
-      transactionsStore.update(txId, { ...applyLoanLink(loan), paycheckId: undefined, plannerMonth: month })
+    const loan = loanAccountId ? $loanAccounts.find(l => l.id === loanAccountId) : undefined
+    if (loan) {
+      plannerStore.linkPayment({ loanAccountId: loan.id }, findMatchingDueMonth(loan.paymentDueDay, txDate), txId)
+      transactionsStore.update(txId, { ...applyLoanLink(loan), paycheckId: undefined })
     } else {
+      plannerStore.clearTransactionLink(txId)
       transactionsStore.update(txId, { loanAccountId: undefined, type: "expense" })
     }
   }
@@ -639,12 +617,6 @@
                       <span class="text-gray-500">Type</span>
                       <span class="text-gray-200">{typeLabels[tx.type] ?? tx.type}</span>
                     </div>
-                    {#if tx.plannerMonth}
-                      <div class="flex gap-2">
-                        <span class="text-gray-500">Month</span>
-                        <span class="text-gray-200">{tx.plannerMonth}</span>
-                      </div>
-                    {/if}
                     {#if tx.name}
                       <div class="col-span-2 flex gap-2">
                         <span class="text-gray-500 flex-shrink-0">Merchant</span>

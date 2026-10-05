@@ -6,8 +6,8 @@ A personal finance manager for the average person. Accountly helps you track acc
 
 - **Dashboard** — Financial health overview with key widgets
 - **Accounts** — Track checking, savings, loans, assets, and investments
-- **Bills** — Manage recurring bills tied to paycheck cycles
-- **Planner** — Monthly view of paychecks and their assigned bills
+- **Bills** — Manage recurring bills and their due dates
+- **Planner** — Monthly view of expected income and bills
 - **Budget** — Category-based budgeting with actual vs. planned spending
 - **Transactions** — Log and categorize transactions with merchant matching
 - **Merchants** — Manage merchant profiles and icons
@@ -67,7 +67,7 @@ All user data is persisted under the `accountly:` key prefix in `localStorage`:
 | `accountly:transactions` | Transaction log |
 | `accountly:budgetCategories` | Budget category definitions |
 | `accountly:budgetOverrides` | Month-specific budget overrides |
-| `accountly:plannerAssignments` | Bill-to-paycheck assignments |
+| `accountly:plannerAssignments` | Bill/loan payment status per month |
 | `accountly:merchants` | Merchant profiles |
 | `accountly:settings` | App preferences |
 

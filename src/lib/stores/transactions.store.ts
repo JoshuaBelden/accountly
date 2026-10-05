@@ -36,10 +36,6 @@ function createTransactionsStore() {
 
 export const transactionsStore = createTransactionsStore()
 
-export function transactionsByMonth(month: string) {
-  return derived(transactionsStore, $txs => $txs.filter(t => t.plannerMonth === month))
-}
-
 export function transactionsByAccount(accountId: string) {
   return derived(transactionsStore, $txs => $txs.filter(t => t.accountId === accountId))
 }

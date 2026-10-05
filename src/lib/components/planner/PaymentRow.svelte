@@ -1,24 +1,14 @@
 <script lang="ts">
   import { plannerStore } from "$lib/stores/planner.store"
-  import { transactionsStore } from "$lib/stores/transactions.store"
-  import type { Bill, LoanAccount, PlannedPaymentAssignment } from "$lib/types"
   import { formatCurrency } from "$lib/utils/currency"
   import { formatDateShort } from "$lib/utils/date"
-  import { resolvePaymentStatus } from "$lib/utils/planner"
+  import type { PlannedPaymentItem } from "$lib/utils/planner"
 
-  export let kind: "bill" | "loan"
-  export let source: Bill | LoanAccount
-  export let assignment: PlannedPaymentAssignment | null
+  export let item: PlannedPaymentItem
   export let plannerMonth: string
 
-  $: matchField = kind === "bill" ? ("billId" as const) : ("loanAccountId" as const)
-  $: name = source.name
-  $: dueDayOfMonth = kind === "bill" ? (source as Bill).dueDayOfMonth : (source as LoanAccount).paymentDueDay
-  $: defaultAmount = kind === "bill" ? (source as Bill).amount : (source as LoanAccount).minimumPayment
-  $: autoPay = kind === "bill" ? (source as Bill).autoPay : false
-
-  $: status = resolvePaymentStatus(source.id, matchField, defaultAmount, assignment, $transactionsStore, plannerMonth)
-  $: ({ transaction, clearedByImport, manuallyPaid, isPaid, amount: displayAmount } = status)
+  $: ({ name, kind, dueDayOfMonth, autoPay } = item)
+  $: ({ transaction, clearedByImport, manuallyPaid, isPaid, amount: displayAmount } = item.status)
   $: isPastDue = !isPaid && !!dueDayOfMonth && isPastDueDate(plannerMonth, dueDayOfMonth)
 
   function isPastDueDate(month: string, day: number): boolean {
@@ -28,8 +18,7 @@
 
   function togglePaid() {
     if (clearedByImport) return
-    const sourceRef = kind === "bill" ? { billId: source.id } : { loanAccountId: source.id }
-    plannerStore.setManuallyPaid(sourceRef, plannerMonth, !assignment?.manuallyPaid)
+    plannerStore.setManuallyPaid(item.source, plannerMonth, !manuallyPaid)
   }
 </script>
 

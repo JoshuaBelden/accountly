@@ -1,5 +1,14 @@
-import type { Bill, BudgetCategory, LoanAccount, MonthlyBudgetOverride, Paycheck, PlannedPaymentAssignment, Transaction } from "$lib/types"
-import { addMonths, daysInMonth, formatDateShort, getPayDaysInMonth, isoDate } from "$lib/utils/date"
+import type {
+  Bill,
+  BudgetCategory,
+  LoanAccount,
+  MonthlyBudgetOverride,
+  PaymentSourceRef,
+  Paycheck,
+  PlannedPaymentAssignment,
+  Transaction,
+} from "$lib/types"
+import { findMatchingDueMonth, getPayDaysInMonth } from "$lib/utils/date"
 
 export function effectiveBudgetAmount(
   overrides: MonthlyBudgetOverride[],
@@ -22,13 +31,14 @@ export interface ResolvedPaymentStatus {
 
 /**
  * Single source of truth for "is this bill/loan payment paid" — trusts the assignment's linked
- * transaction first, and falls back to scanning transactions directly by source id + cleared status
- * when no assignment (or no linked transaction) exists yet.
+ * transaction first, and falls back to scanning cleared transactions whose nearest due date falls in
+ * the planner month when no assignment (or no linked transaction) exists yet.
  */
 export function resolvePaymentStatus(
   sourceId: string,
   matchField: "billId" | "loanAccountId",
   defaultAmount: number,
+  dueDayOfMonth: number | undefined,
   assignment: PlannedPaymentAssignment | null,
   transactions: Transaction[],
   plannerMonth: string,
@@ -40,119 +50,112 @@ export function resolvePaymentStatus(
           t =>
             t[matchField] === sourceId &&
             t.clearedStatus === "cleared" &&
-            (t.plannerMonth === plannerMonth || t.date.startsWith(plannerMonth)),
+            findMatchingDueMonth(dueDayOfMonth, t.date) === plannerMonth,
         )) ?? null
   const clearedByImport = transaction?.clearedStatus === "cleared"
   const manuallyPaid = !clearedByImport && assignment?.manuallyPaid === true
   const isPaid = clearedByImport || manuallyPaid
-  const amount = clearedByImport && transaction ? transaction.amount : (assignment?.overrideAmount ?? defaultAmount)
+  const amount = clearedByImport && transaction ? transaction.amount : defaultAmount
   return { transaction, clearedByImport, manuallyPaid, isPaid, amount }
 }
 
-export interface PayPeriodPaymentItem {
-  id: string
-  name: string
-  dueDayOfMonth?: number
-  kind: "bill" | "loan"
-  source: Bill | LoanAccount
-  isPaid: boolean
-  amount: number
-}
-
-export interface PayPeriodIncomeItem {
+/** One scheduled income deposit within a planner month, with whether a matching cleared deposit has arrived. */
+export interface PlannedIncomeItem {
   paycheck: Paycheck
   date: string
   amount: number
+  isReceived: boolean
 }
 
-export interface PayPeriodBucket {
-  label: string
-  date: string | null
-  incomeItems: PayPeriodIncomeItem[]
-  income: number
-  payments: PayPeriodPaymentItem[]
-  paymentTotal: number
-  net: number
-}
-
-function dayBefore(iso: string): string {
-  const [year, month, day] = iso.split("-").map(Number)
-  const date = new Date(year, month - 1, day - 1)
-  return isoDate(date.getFullYear(), date.getMonth() + 1, date.getDate())
-}
-
-/**
- * Groups income and monthly bill/loan payment items into buckets anchored to "paycheck" type pay
- * periods only. "Other" income (e.g. rental income) still contributes to whichever bucket window it
- * falls in, but never creates its own bucket boundary — payments only ever split against real
- * paychecks. The last pay period of the month wraps to the day before next month's first paycheck,
- * rather than cutting off at the end of the calendar month. Items with a date before the first
- * paycheck of the month fall into that first bucket rather than a separate one.
- */
-export function groupPaymentsByPayPeriod(
+/** Lists every scheduled income deposit in a month in date order, using the actual amount once received. */
+export function buildIncomeItems(
   paychecks: Paycheck[],
-  incomeItems: PayPeriodIncomeItem[],
-  paymentItems: PayPeriodPaymentItem[],
+  transactions: Transaction[],
   month: string,
-): PayPeriodBucket[] {
-  const paycheckSources = paychecks.filter(paycheck => (paycheck.incomeType ?? "paycheck") === "paycheck")
-
-  const paycheckPeriods = paycheckSources
+): PlannedIncomeItem[] {
+  return paychecks
     .flatMap(paycheck => getPayDaysInMonth(paycheck, month).map(date => ({ paycheck, date })))
     .sort((a, b) => a.date.localeCompare(b.date))
+    .map(({ paycheck, date }) => {
+      const deposit = transactions.find(
+        t =>
+          t.paycheckId === paycheck.id &&
+          t.plannedPaycheckDate === date &&
+          t.type === "income" &&
+          t.clearedStatus === "cleared",
+      )
+      return { paycheck, date, amount: deposit ? deposit.amount : paycheck.expectedAmount, isReceived: !!deposit }
+    })
+}
 
-  const nextMonthFirstDate = paycheckSources
-    .flatMap(paycheck => getPayDaysInMonth(paycheck, addMonths(month, 1)))
-    .sort()[0]
+/** One bill or loan payment due within a planner month, with its resolved paid status. */
+export interface PlannedPaymentItem {
+  id: string
+  name: string
+  kind: "bill" | "loan"
+  dueDayOfMonth?: number
+  autoPay: boolean
+  source: PaymentSourceRef
+  status: ResolvedPaymentStatus
+}
 
-  const [monthYear, monthNum] = month.split("-").map(Number)
-  const lastDayOfMonth = isoDate(monthYear, monthNum, daysInMonth(month))
+/** Lists every monthly bill and loan payment due in a month, sorted by due day with undated items last. */
+export function buildPaymentItems(
+  bills: Bill[],
+  loans: LoanAccount[],
+  assignments: PlannedPaymentAssignment[],
+  transactions: Transaction[],
+  month: string,
+): PlannedPaymentItem[] {
+  const monthAssignments = assignments.filter(a => a.plannerMonth === month)
 
-  const buckets: PayPeriodBucket[] = paycheckPeriods.map((period, index) => {
-    const nextDate = paycheckPeriods[index + 1]?.date ?? nextMonthFirstDate
-    const endDate = nextDate ? dayBefore(nextDate) : lastDayOfMonth
-    return {
-      label: `${formatDateShort(period.date)} – ${formatDateShort(endDate)}`,
-      date: period.date,
-      incomeItems: [],
-      income: 0,
-      payments: [],
-      paymentTotal: 0,
-      net: 0,
-    }
-  })
+  const billItems = bills
+    .filter(bill => bill.frequency === "monthly")
+    .map((bill): PlannedPaymentItem => {
+      const assignment = monthAssignments.find(a => a.billId === bill.id) ?? null
+      return {
+        id: bill.id,
+        name: bill.name,
+        kind: "bill",
+        dueDayOfMonth: bill.dueDayOfMonth,
+        autoPay: bill.autoPay,
+        source: { billId: bill.id },
+        status: resolvePaymentStatus(
+          bill.id,
+          "billId",
+          bill.amount,
+          bill.dueDayOfMonth,
+          assignment,
+          transactions,
+          month,
+        ),
+      }
+    })
 
-  const unscheduledBucket: PayPeriodBucket = { label: "No due date set", date: null, incomeItems: [], income: 0, payments: [], paymentTotal: 0, net: 0 }
+  const loanItems = loans
+    .filter(loan => loan.paymentFrequency === "monthly")
+    .map((loan): PlannedPaymentItem => {
+      const assignment = monthAssignments.find(a => a.loanAccountId === loan.id) ?? null
+      return {
+        id: loan.id,
+        name: loan.name,
+        kind: "loan",
+        dueDayOfMonth: loan.paymentDueDay,
+        autoPay: false,
+        source: { loanAccountId: loan.id },
+        status: resolvePaymentStatus(
+          loan.id,
+          "loanAccountId",
+          loan.minimumPayment,
+          loan.paymentDueDay,
+          assignment,
+          transactions,
+          month,
+        ),
+      }
+    })
 
-  function findBucketForDate(date: string): PayPeriodBucket | null {
-    return [...buckets].reverse().find(bucket => bucket.date !== null && bucket.date <= date) ?? buckets[0] ?? null
-  }
-
-  for (const item of incomeItems) {
-    const bucket = findBucketForDate(item.date)
-    if (bucket) bucket.incomeItems.push(item)
-  }
-
-  for (const item of paymentItems) {
-    if (item.dueDayOfMonth == null) {
-      unscheduledBucket.payments.push(item)
-      continue
-    }
-    const dueDate = `${month}-${String(item.dueDayOfMonth).padStart(2, "0")}`
-    const bucket = findBucketForDate(dueDate)
-    if (bucket) bucket.payments.push(item)
-  }
-
-  const allBuckets = [...buckets, ...(unscheduledBucket.payments.length > 0 ? [unscheduledBucket] : [])]
-
-  for (const bucket of allBuckets) {
-    bucket.payments.sort((a, b) => (a.dueDayOfMonth ?? 99) - (b.dueDayOfMonth ?? 99))
-    bucket.income = bucket.incomeItems.reduce((sum, item) => sum + item.amount, 0)
-    bucket.paymentTotal = bucket.payments.reduce((sum, item) => sum + item.amount, 0)
-    bucket.net = bucket.income - bucket.paymentTotal
-  }
-
-  return allBuckets
+  return [...billItems, ...loanItems].sort((a, b) => (a.dueDayOfMonth ?? 99) - (b.dueDayOfMonth ?? 99))
 }
 
 /**

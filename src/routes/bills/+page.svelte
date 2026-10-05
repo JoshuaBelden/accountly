@@ -7,8 +7,9 @@
   import { billsStore } from "$lib/stores/bills.store"
   import { plannerStore } from "$lib/stores/planner.store"
   import { transactionsStore } from "$lib/stores/transactions.store"
-  import type { Bill, PlannedPaymentAssignment } from "$lib/types"
+  import type { Bill } from "$lib/types"
   import { formatCurrency } from "$lib/utils/currency"
+  import { findMatchingDueMonth } from "$lib/utils/date"
   import { applyBillLink, applyLoanLink, matchBillByHints, matchLoanByHints } from "$lib/utils/hintMatching"
   import { get } from "svelte/store"
   import { page } from "$app/stores"
@@ -60,19 +61,13 @@
       const loan = !bill ? matchLoanByHints(tx.description, loans) : undefined
       if (!bill && !loan) continue
 
-      const month = tx.date.substring(0, 7)
-      plannerStore.clearTransactionLink(tx.id)
-      const assignments = plannerStore.getForMonth(month)
-      const assignment = assignments.find(a => (bill ? a.billId === bill.id : a.loanAccountId === loan!.id))
-      if (assignment) {
-        plannerStore.linkTransaction(assignment.id, tx.id)
-      } else {
-        const newAssignment: PlannedPaymentAssignment = bill
-          ? { id: crypto.randomUUID(), plannerMonth: month, billId: bill.id, transactionId: tx.id }
-          : { id: crypto.randomUUID(), plannerMonth: month, loanAccountId: loan!.id, transactionId: tx.id }
-        plannerStore.assign(newAssignment)
+      if (bill) {
+        plannerStore.linkPayment({ billId: bill.id }, findMatchingDueMonth(bill.dueDayOfMonth, tx.date), tx.id)
+        transactionsStore.update(tx.id, applyBillLink(bill))
+      } else if (loan) {
+        plannerStore.linkPayment({ loanAccountId: loan.id }, findMatchingDueMonth(loan.paymentDueDay, tx.date), tx.id)
+        transactionsStore.update(tx.id, applyLoanLink(loan))
       }
-      transactionsStore.update(tx.id, { ...(bill ? applyBillLink(bill) : applyLoanLink(loan!)), plannerMonth: month })
       updated++
     }
     reapplyResult =

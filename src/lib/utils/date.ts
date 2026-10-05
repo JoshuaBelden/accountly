@@ -141,6 +141,30 @@ export function findMatchingPayDate(paycheck: Paycheck, txDate: string, toleranc
   return undefined
 }
 
+/**
+ * Finds the month (YYYY-MM) whose occurrence of a monthly due day is closest to a payment date, so a
+ * bill paid a few days early or late counts toward the occurrence it was meant for. Falls back to the
+ * payment's own month when no due date is within tolerance or the due day is unknown.
+ */
+export function findMatchingDueMonth(dueDay: number | undefined, paymentDate: string, toleranceDays = 10): string {
+  const paymentMonth = paymentDate.substring(0, 7)
+  if (dueDay == null) return paymentMonth
+
+  const paymentTime = new Date(paymentDate + "T00:00:00").getTime()
+  const toleranceMs = toleranceDays * 86400000
+
+  const closest = [-1, 0, 1]
+    .map(offset => addMonths(paymentMonth, offset))
+    .map(month => {
+      const [year, monthNum] = month.split("-").map(Number)
+      const dueTime = new Date(isoDate(year, monthNum, clampDay(dueDay, month)) + "T00:00:00").getTime()
+      return { month, distance: Math.abs(paymentTime - dueTime) }
+    })
+    .sort((a, b) => a.distance - b.distance)[0]
+
+  return closest.distance <= toleranceMs ? closest.month : paymentMonth
+}
+
 export function formatDate(iso: string): string {
   const [year, month, day] = iso.split("-").map(Number)
   const d = new Date(year, month - 1, day)

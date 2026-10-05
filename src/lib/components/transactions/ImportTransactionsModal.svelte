@@ -7,7 +7,7 @@
   import { paychecksStore } from "$lib/stores/paychecks.store"
   import { plannerStore } from "$lib/stores/planner.store"
   import { transactionsStore } from "$lib/stores/transactions.store"
-  import type { Bill, CheckingAccount, CsvFormat, LoanAccount, Merchant, Paycheck, PlannedPaymentAssignment, SavingsAccount, Transaction } from "$lib/types"
+  import type { Bill, CheckingAccount, CsvFormat, LoanAccount, Merchant, Paycheck, SavingsAccount, Transaction } from "$lib/types"
   import {
     autoDetectFormat,
     detectDateFormat,
@@ -16,7 +16,7 @@
     type ParsedCsvRow,
   } from "$lib/utils/csvImport"
   import { formatCurrency } from "$lib/utils/currency"
-  import { findMatchingPayDate, formatDateShort } from "$lib/utils/date"
+  import { findMatchingDueMonth, findMatchingPayDate, formatDateShort } from "$lib/utils/date"
   import { applyBillLink, applyLoanLink, matchBillByHints, matchCategoryByHints, matchLoanByHints, matchMerchantByHints, matchPaycheckByHints } from "$lib/utils/hintMatching"
   import { createEventDispatcher } from "svelte"
   import { get } from "svelte/store"
@@ -373,25 +373,17 @@
         plannedPaycheckDate: paycheckPayDate,
         categoryId: linkFields?.categoryId ?? merchant?.categoryId ?? categoryMatch?.categoryId,
         subcategoryId: linkFields?.subcategoryId ?? merchant?.subcategoryId ?? categoryMatch?.subcategoryId,
-        plannerMonth: paycheckPayDate ? paycheckPayDate.substring(0, 7) : row.date.substring(0, 7),
         createdAt: now,
         updatedAt: now,
       }
       transactionsStore.add(transaction)
 
-      // Link to planner assignment, creating one if needed
-      if (bill || loan) {
-        const month = row.date.substring(0, 7)
-        const assignments = plannerStore.getForMonth(month)
-        let assignment = assignments.find(a => (bill ? a.billId === bill.id : a.loanAccountId === loan!.id))
-        if (!assignment) {
-          const newAssignment: PlannedPaymentAssignment = bill
-            ? { id: crypto.randomUUID(), plannerMonth: month, billId: bill.id }
-            : { id: crypto.randomUUID(), plannerMonth: month, loanAccountId: loan!.id }
-          plannerStore.assign(newAssignment)
-          assignment = newAssignment
-        }
-        plannerStore.linkTransaction(assignment.id, transaction.id)
+      if (bill) {
+        const dueMonth = findMatchingDueMonth(bill.dueDayOfMonth, row.date)
+        plannerStore.linkPayment({ billId: bill.id }, dueMonth, transaction.id)
+      } else if (loan) {
+        const dueMonth = findMatchingDueMonth(loan.paymentDueDay, row.date)
+        plannerStore.linkPayment({ loanAccountId: loan.id }, dueMonth, transaction.id)
       }
     })
     if (balanceUpdate !== null) {

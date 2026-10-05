@@ -1,6 +1,7 @@
 <script lang="ts">
   import CategorySpendingRow from "$lib/components/planner/CategorySpendingRow.svelte"
-  import PayPeriodSection from "$lib/components/planner/PayPeriodSection.svelte"
+  import IncomeSection from "$lib/components/planner/IncomeSection.svelte"
+  import PaymentsSection from "$lib/components/planner/PaymentsSection.svelte"
   import EmptyState from "$lib/components/shared/EmptyState.svelte"
   import { billsStore } from "$lib/stores/bills.store"
   import { budgetStore } from "$lib/stores/budget.store"
@@ -10,13 +11,12 @@
   import { transactionsStore } from "$lib/stores/transactions.store"
   import type { BudgetCategory, MonthlyBudgetOverride } from "$lib/types"
   import { formatCurrency } from "$lib/utils/currency"
-  import { addMonths, currentMonth, formatMonth, getPayDaysInMonth } from "$lib/utils/date"
+  import { addMonths, currentMonth, formatMonth } from "$lib/utils/date"
   import {
+    buildIncomeItems,
+    buildPaymentItems,
     computeBudgetTotal,
     computeCategorySpendingGroups,
-    groupPaymentsByPayPeriod,
-    resolvePaymentStatus,
-    type PayPeriodPaymentItem,
   } from "$lib/utils/planner"
 
   let month = currentMonth()
@@ -28,68 +28,16 @@
     month = addMonths(month, 1)
   }
 
-  // All income periods — paycheck-type first, then other income
-  $: payPeriods = [
-    ...$paychecksStore
-      .filter(pc => (pc.incomeType ?? "paycheck") === "paycheck")
-      .flatMap(pc => getPayDaysInMonth(pc, month).map(date => ({ paycheck: pc, date })))
-      .sort((a, b) => a.date.localeCompare(b.date)),
-    ...$paychecksStore
-      .filter(pc => pc.incomeType === "other")
-      .flatMap(pc => getPayDaysInMonth(pc, month).map(date => ({ paycheck: pc, date })))
-      .sort((a, b) => a.date.localeCompare(b.date)),
-  ]
+  $: monthTransactions = $transactionsStore.filter(t => t.date.startsWith(month))
 
-  // Monthly bills sorted by due day (bills with no due day sort last)
-  $: monthlyBills = $billsStore
-    .filter(b => b.frequency === "monthly")
-    .slice()
-    .sort((a, b) => (a.dueDayOfMonth ?? 99) - (b.dueDayOfMonth ?? 99))
-
-  // Monthly loan payments — same monthly-only cadence the planner already applies to bills
-  $: monthlyLoans = $loanAccounts
-    .filter(l => l.paymentFrequency === "monthly")
-    .slice()
-    .sort((a, b) => a.paymentDueDay - b.paymentDueDay)
-
-  $: monthAssignments = $plannerStore.filter(a => a.plannerMonth === month)
-  $: monthTransactions = $transactionsStore.filter(t => t.plannerMonth === month || t.date.startsWith(month))
-
-  // Income line items for summary
-  $: incomeItems = payPeriods.map(pp => {
-    const paycheckTx = monthTransactions.find(
-      t =>
-        t.paycheckId === pp.paycheck.id &&
-        t.plannedPaycheckDate === pp.date &&
-        t.type === "income" &&
-        t.clearedStatus === "cleared",
-    )
-    return {
-      paycheck: pp.paycheck,
-      date: pp.date,
-      amount: paycheckTx ? paycheckTx.amount : pp.paycheck.expectedAmount,
-      isReceived: !!paycheckTx,
-    }
-  })
+  // Matched against all transactions, since a deposit or an early bill payment can be dated in an adjacent month
+  $: incomeItems = buildIncomeItems($paychecksStore, $transactionsStore, month)
   $: totalIncome = incomeItems.reduce((sum, item) => sum + item.amount, 0)
 
-  // Combined bill + loan payment line items for summary, merged into one list (not a separate section)
-  $: paymentItems = [
-    ...monthlyBills.map((bill): PayPeriodPaymentItem => {
-      const assignment = monthAssignments.find(a => a.billId === bill.id) ?? null
-      const status = resolvePaymentStatus(bill.id, "billId", bill.amount, assignment, monthTransactions, month)
-      return { id: bill.id, name: bill.name, dueDayOfMonth: bill.dueDayOfMonth, kind: "bill", source: bill, isPaid: status.isPaid, amount: status.amount }
-    }),
-    ...monthlyLoans.map((loan): PayPeriodPaymentItem => {
-      const assignment = monthAssignments.find(a => a.loanAccountId === loan.id) ?? null
-      const status = resolvePaymentStatus(loan.id, "loanAccountId", loan.minimumPayment, assignment, monthTransactions, month)
-      return { id: loan.id, name: loan.name, dueDayOfMonth: loan.paymentDueDay, kind: "loan", source: loan, isPaid: status.isPaid, amount: status.amount }
-    }),
-  ]
-  $: totalPayments = paymentItems.reduce((sum, item) => sum + item.amount, 0)
+  $: paymentItems = buildPaymentItems($billsStore, $loanAccounts, $plannerStore, $transactionsStore, month)
+  $: totalPayments = paymentItems.reduce((sum, item) => sum + item.status.amount, 0)
 
-  // Bills & loans grouped by which paycheck actually covers them, so shortfalls within the month are visible
-  $: payPeriodBuckets = groupPaymentsByPayPeriod($paychecksStore, incomeItems, paymentItems, month)
+  $: hasScheduledItems = $paychecksStore.length > 0 || $billsStore.length > 0 || $loanAccounts.length > 0
 
   // Budget categories, for the discretionary portion of the spending forecast
   let categories: BudgetCategory[] = []
@@ -130,10 +78,10 @@
     </button>
   </div>
 
-  {#if $paychecksStore.length === 0}
+  {#if !hasScheduledItems}
     <EmptyState
-      title="No income configured"
-      description="Set up your income sources in Accounts to use the Monthly Planner."
+      title="Nothing scheduled yet"
+      description="Set up income sources in Accounts and recurring bills in Bills to use the Monthly Planner."
     />
   {:else}
     <!-- Monthly Summary -->
@@ -161,18 +109,8 @@
       </div>
     </div>
 
-    <!-- Income and Bills & Loans, split by pay period -->
-    {#if payPeriodBuckets.length === 0}
-      <div class="card">
-        <p class="text-sm text-gray-500">No pay days found in {formatMonth(month)}.</p>
-      </div>
-    {:else}
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {#each payPeriodBuckets as bucket (bucket.label + (bucket.date ?? ""))}
-          <PayPeriodSection {bucket} plannerMonth={month} {monthAssignments} {monthTransactions} />
-        {/each}
-      </div>
-    {/if}
+    <IncomeSection items={incomeItems} />
+    <PaymentsSection items={paymentItems} plannerMonth={month} />
 
     <!-- Spending Forecast -->
     <div class="card">

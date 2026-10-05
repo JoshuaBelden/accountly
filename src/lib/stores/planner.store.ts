@@ -1,19 +1,17 @@
 import { loadFromStorage, saveToStorage } from "$lib/persistence/localStorage"
-import type { PlannedPaymentAssignment } from "$lib/types"
+import type { PaymentSourceRef, PlannedPaymentAssignment } from "$lib/types"
 import { writable } from "svelte/store"
 
 const KEY = "plannerAssignments"
-
-/** Identifies which source (a Bill or a LoanAccount) an assignment tracks. */
-export interface PaymentSourceRef {
-  billId?: string
-  loanAccountId?: string
-}
 
 function matchesSource(assignment: PlannedPaymentAssignment, source: PaymentSourceRef): boolean {
   if (source.billId) return assignment.billId === source.billId
   if (source.loanAccountId) return assignment.loanAccountId === source.loanAccountId
   return false
+}
+
+function isOccurrence(assignment: PlannedPaymentAssignment, source: PaymentSourceRef, plannerMonth: string): boolean {
+  return matchesSource(assignment, source) && assignment.plannerMonth === plannerMonth
 }
 
 function createPlannerStore() {
@@ -24,41 +22,27 @@ function createPlannerStore() {
     subscribe: store.subscribe,
     set: store.set,
 
-    assign(assignment: PlannedPaymentAssignment) {
+    /** Links a transaction as the payment for a bill/loan's occurrence in a month, moving it off any other occurrence. */
+    linkPayment(source: PaymentSourceRef, plannerMonth: string, transactionId: string) {
       store.update(list => {
-        // Replace if same source+month combo exists
-        const filtered = list.filter(a => !(matchesSource(a, assignment) && a.plannerMonth === assignment.plannerMonth))
-        return [...filtered, assignment]
+        const unlinked = list.map(a => (a.transactionId === transactionId ? { ...a, transactionId: undefined } : a))
+        if (unlinked.some(a => isOccurrence(a, source, plannerMonth))) {
+          return unlinked.map(a => (isOccurrence(a, source, plannerMonth) ? { ...a, transactionId } : a))
+        }
+        return [...unlinked, { id: crypto.randomUUID(), plannerMonth, ...source, transactionId }]
       })
-    },
-    unassign(source: PaymentSourceRef, plannerMonth: string) {
-      store.update(list => list.filter(a => !(matchesSource(a, source) && a.plannerMonth === plannerMonth)))
-    },
-    linkTransaction(assignmentId: string, transactionId: string) {
-      store.update(list => list.map(a => (a.id === assignmentId ? { ...a, transactionId } : a)))
     },
     clearTransactionLink(transactionId: string) {
       store.update(list => list.map(a => (a.transactionId === transactionId ? { ...a, transactionId: undefined } : a)))
     },
-    setOverrideAmount(assignmentId: string, amount: number | undefined) {
-      store.update(list => list.map(a => (a.id === assignmentId ? { ...a, overrideAmount: amount } : a)))
-    },
     /** Marks or unmarks a bill/loan payment as manually paid for a given month. Creates a record if none exists. */
     setManuallyPaid(source: PaymentSourceRef, plannerMonth: string, paid: boolean) {
       store.update(list => {
-        const existing = list.find(a => matchesSource(a, source) && a.plannerMonth === plannerMonth)
-        if (existing) {
-          return list.map(a => (matchesSource(a, source) && a.plannerMonth === plannerMonth ? { ...a, manuallyPaid: paid } : a))
+        if (list.some(a => isOccurrence(a, source, plannerMonth))) {
+          return list.map(a => (isOccurrence(a, source, plannerMonth) ? { ...a, manuallyPaid: paid } : a))
         }
         return [...list, { id: crypto.randomUUID(), plannerMonth, ...source, manuallyPaid: paid }]
       })
-    },
-    getForMonth(month: string) {
-      let result: PlannedPaymentAssignment[] = []
-      store.subscribe(list => {
-        result = list.filter(a => a.plannerMonth === month)
-      })()
-      return result
     },
   }
 }

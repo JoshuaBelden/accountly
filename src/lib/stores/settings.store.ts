@@ -5,10 +5,6 @@ import { writable } from "svelte/store"
 const KEY = "settings"
 
 const defaultSettings: AppSettings = {
-  planner: {
-    startDayOfMonth: 1,
-    defaultView: "byPaycheck",
-  },
   currency: "USD",
   locale: "en-US",
 }
@@ -23,8 +19,6 @@ function createSettingsStore() {
     subscribe: store.subscribe,
     set: store.set,
     update: store.update,
-    updatePlannerStartDay: (day: number) =>
-      store.update(s => ({ ...s, planner: { ...s.planner, startDayOfMonth: day } })),
     setSyncPassphrase: (passphrase: string) => store.update(s => ({ ...s, sync: { ...s.sync, passphrase } })),
     markSynced: (timestamp?: string) =>
       store.update(s => ({ ...s, sync: { ...s.sync!, lastSynced: timestamp ?? new Date().toISOString() } })),

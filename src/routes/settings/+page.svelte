@@ -200,15 +200,6 @@
     withholdingsStore.set([])
     settingsStore.reset()
   }
-
-  $: plannerStartDay = $settingsStore.planner.startDayOfMonth
-
-  function updatePlannerDay(e: Event) {
-    const val = parseInt((e.target as HTMLInputElement).value)
-    if (val >= 1 && val <= 28) {
-      settingsStore.updatePlannerStartDay(val)
-    }
-  }
 </script>
 
 <div class="max-w-2xl mx-auto space-y-8">
@@ -304,27 +295,6 @@
         </span>
       </label>
     {/if}
-  </section>
-
-  <!-- Planner -->
-  <section class="card space-y-4">
-    <h2 class="text-lg font-semibold text-gray-100">Monthly Planner</h2>
-    <div>
-      <label class="label" for="planner-start">Planner Start Day</label>
-      <p class="text-xs text-gray-500 mb-2">
-        The day of the month your planning period begins. Set this to your first pay day if you don't get paid on the
-        1st.
-      </p>
-      <input
-        id="planner-start"
-        type="number"
-        class="input w-24"
-        min="1"
-        max="28"
-        value={plannerStartDay}
-        on:change={updatePlannerDay}
-      />
-    </div>
   </section>
 
   <!-- Currency -->

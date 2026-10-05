@@ -23,7 +23,6 @@ export interface Transaction {
   loanAccountId?: string
   paycheckId?: string
   plannedPaycheckDate?: string
-  plannerMonth?: string
   notes?: string
   imported?: boolean
   name?: string
