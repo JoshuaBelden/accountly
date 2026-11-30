@@ -12,6 +12,9 @@ let client: MongoClient | null = null
 
 function getClient(): MongoClient {
   if (!client) {
+    if (!env.MONGODB_URI) {
+      throw new Error("MONGODB_URI is not set; cloud sync is unavailable")
+    }
     client = new MongoClient(env.MONGODB_URI, {
       serverSelectionTimeoutMS: 8000,
       connectTimeoutMS: 8000,
