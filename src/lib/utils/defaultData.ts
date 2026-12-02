@@ -4,6 +4,7 @@ import { budgetStore } from "$lib/stores/budget.store"
 import { merchantsStore } from "$lib/stores/merchants.store"
 import { paychecksStore } from "$lib/stores/paychecks.store"
 import { transactionsStore } from "$lib/stores/transactions.store"
+import { isoDate } from "$lib/utils/date"
 import type {
   Bill,
   BudgetCategory,
@@ -27,7 +28,7 @@ function monthDay(day: number): string {
   const today = new Date()
   const daysInMonth = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate()
   const capped = Math.min(day, daysInMonth)
-  return new Date(today.getFullYear(), today.getMonth(), capped).toISOString().split("T")[0]
+  return isoDate(today.getFullYear(), today.getMonth() + 1, capped)
 }
 
 /** Returns "cleared" for past days, "pending" for today and future. */
@@ -41,7 +42,7 @@ function mostRecentWeekday(weekday: number): string {
   const diff = (today.getDay() - weekday + 7) % 7
   const result = new Date(today)
   result.setDate(today.getDate() - diff)
-  return result.toISOString().split("T")[0]
+  return isoDate(result.getFullYear(), result.getMonth() + 1, result.getDate())
 }
 
 /** Populates all stores with realistic sample data so new users can explore the app right away. */
