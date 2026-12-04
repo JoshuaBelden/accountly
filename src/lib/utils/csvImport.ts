@@ -35,6 +35,16 @@ function parseCSVLine(line: string): string[] {
   return result
 }
 
+/**
+ * Parses a money value as banks export it, allowing currency symbols, thousands separators and
+ * accounting-style parentheses for negatives. Returns NaN when the value holds no number.
+ */
+function parseAmount(value: string): number {
+  const trimmed = value.trim()
+  const parsed = parseFloat(trimmed.replace(/[^0-9.-]/g, ""))
+  return /^\(.*\)$/.test(trimmed) ? -Math.abs(parsed) : parsed
+}
+
 function parseDateString(dateStr: string, format: CsvDateFormat): string {
   const s = dateStr.trim()
   if (format === "YYYY-MM-DD") return s
@@ -133,7 +143,7 @@ export function parseCsvWithFormat(text: string, format: CsvFormat): ParsedCsvRo
     let rawType: "Debit" | "Credit"
 
     if (amountIndex >= 0) {
-      const rawAmount = parseFloat(cols[amountIndex] || "0")
+      const rawAmount = parseAmount(cols[amountIndex] || "0")
       if (isNaN(rawAmount)) continue
       amount = Math.abs(rawAmount)
       if (typeIndex >= 0) {
@@ -143,8 +153,8 @@ export function parseCsvWithFormat(text: string, format: CsvFormat): ParsedCsvRo
         rawType = rawAmount >= 0 ? "Credit" : "Debit"
       }
     } else if (debitIndex >= 0 || creditIndex >= 0) {
-      const debitVal = debitIndex >= 0 ? parseFloat(cols[debitIndex] || "") : NaN
-      const creditVal = creditIndex >= 0 ? parseFloat(cols[creditIndex] || "") : NaN
+      const debitVal = debitIndex >= 0 ? parseAmount(cols[debitIndex] || "") : NaN
+      const creditVal = creditIndex >= 0 ? parseAmount(cols[creditIndex] || "") : NaN
       if (!isNaN(debitVal) && debitVal > 0) {
         amount = debitVal
         rawType = "Debit"
@@ -165,7 +175,7 @@ export function parseCsvWithFormat(text: string, format: CsvFormat): ParsedCsvRo
       continue
     }
 
-    const parsedBalance = balanceIndex >= 0 ? parseFloat(cols[balanceIndex] ?? "") : NaN
+    const parsedBalance = balanceIndex >= 0 ? parseAmount(cols[balanceIndex] ?? "") : NaN
 
     rows.push({
       accountNumber: cols[0] ?? "",
